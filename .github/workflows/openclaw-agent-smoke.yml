@@ -1,0 +1,104 @@
+name: OpenClaw agent smoke test
+
+on:
+  push:
+    branches:
+      - openclaw-agent-smoke-20261219
+    paths:
+      - .github/workflows/openclaw-agent-smoke.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openclaw-agent-smoke-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  smoke-test:
+    name: Run one safe OpenClaw agent turn
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Set up supported Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24.16.0"
+
+      - name: Require DeepSeek API secret
+        shell: bash
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          if [[ -z "${DEEPSEEK_API_KEY:-}" ]]; then
+            echo "::error::Missing repository secret DEEPSEEK_API_KEY."
+            exit 1
+          fi
+          echo "DeepSeek API key is present; value is not displayed."
+
+      - name: Install pinned OpenClaw CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --global npm@12
+          npm install --global openclaw@2026.12.15 --allow-scripts=openclaw
+          openclaw --version
+
+      - name: Install pinned official DeepSeek provider
+        shell: bash
+        run: |
+          set -euo pipefail
+          openclaw plugins install @openclaw/deepseek-provider@2026.12.15
+
+      - name: Configure DeepSeek Flash
+        shell: bash
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          set -euo pipefail
+          openclaw onboard --non-interactive --mode local \
+            --auth-choice deepseek-api-key \
+            --deepseek-api-key "$DEEPSEEK_API_KEY" \
+            --skip-health --accept-risk
+          openclaw models set deepseek/deepseek-flash
+
+      - name: Execute one no-side-effect agent smoke test
+        shell: bash
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          set -euo pipefail
+          RESULT_FILE="$RUNNER_TEMP/openclaw-agent-result.json"
+          openclaw agent exec \
+            "Reply with exactly OPENCLAW_GITHUB_ACTIONS_SMOKE_OK. Do not use tools, read or write files, or perform external actions." \
+            --model deepseek/deepseek-flash \
+            --timeout 90 \
+            --json > "$RESULT_FILE"
+
+          node - "$RESULT_FILE" "$GITHUB_STEP_SUMMARY" <<'NODE'
+          const fs = require("node:fs");
+          const result = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          const marker = "OPENCLAW_GITHUB_ACTIONS_SMOKE_OK";
+          if (result.ok !== true || result.status !== "ok" ||
+              typeof result.final !== "string" || !result.final.includes(marker)) {
+            console.error("OpenClaw agent did not return the expected smoke-test result.");
+            process.exit(1);
+          }
+          const summary = {
+            status: result.status,
+            model: result.model,
+            provider: result.provider,
+            usage: result.usage ?? null,
+            costUsd: result.costUsd ?? null
+          };
+          console.log(JSON.stringify(summary));
+          fs.appendFileSync(process.argv[3],
+            "## OpenClaw agent smoke test\n\n" +
+            "- Result: PASS\n" +
+            "- Provider/model: " + String(result.provider) + "/" + String(result.model) + "\n" +
+            "- Token usage: " + JSON.stringify(result.usage ?? null) + "\n" +
+            "- Estimated cost (if reported): " + String(result.costUsd ?? "not reported") + "\n"
+          );
+          NODE
