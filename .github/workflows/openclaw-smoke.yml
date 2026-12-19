@@ -1,0 +1,73 @@
+name: OpenClaw Runner Smoke Test
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/openclaw-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openclaw-runner-smoke
+  cancel-in-progress: false
+
+jobs:
+  runner-smoke:
+    name: Verify GitHub runner and OpenClaw source
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up supported Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24.16.0"
+
+      - name: Verify runner and OpenClaw source metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          node --input-type=module <<'NODE'
+          import { existsSync, readFileSync } from "node:fs";
+
+          const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+          if (pkg.name !== "openclaw") {
+            throw new Error(`Unexpected package name: ${pkg.name}`);
+          }
+          if (!pkg.version) {
+            throw new Error("OpenClaw package version is missing");
+          }
+          for (const path of [
+            "openclaw.mjs",
+            "cli-invocation.mjs",
+            "node-version.mjs",
+            "pnpm-workspace.yaml",
+          ]) {
+            if (!existsSync(path)) {
+              throw new Error(`Required source file is missing: ${path}`);
+            }
+          }
+
+          const [major, minor] = process.versions.node.split(".").map(Number);
+          const supported =
+            (major === 24 && minor >= 16) ||
+            major > 26 ||
+            (major === 26 && minor >= 1);
+          if (!supported) {
+            throw new Error(`Unsupported Node.js runtime: ${process.versions.node}`);
+          }
+
+          console.log(`OpenClaw source check passed: v${pkg.version}`);
+          console.log(`Node.js runtime check passed: ${process.versions.node}`);
+          NODE
+
+      - name: Check OpenClaw launcher syntax
+        run: node --check openclaw.mjs
