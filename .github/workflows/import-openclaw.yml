@@ -3,8 +3,6 @@ name: Import latest OpenClaw source
 on:
   push:
     branches: [main]
-    paths:
-      - ".github/workflows/import-openclaw.yml"
   workflow_dispatch:
 
 permissions:
