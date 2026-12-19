@@ -1,0 +1,69 @@
+name: Import latest OpenClaw source
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/import-openclaw.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: import-openclaw-latest
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out destination repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: true
+
+      - name: Download latest stable OpenClaw source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          RELEASE_JSON="$(curl --fail --silent --show-error https://api.github.com/repos/openclaw/openclaw/releases/latest)"
+          TAG="$(python -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])' <<< "$RELEASE_JSON")"
+          test -n "$TAG"
+          echo "OPENCLAW_TAG=$TAG" >> "$GITHUB_ENV"
+          curl --fail --location --retry 3 --retry-all-errors \
+            "https://api.github.com/repos/openclaw/openclaw/tarball/$TAG" \
+            --output /tmp/openclaw-source.tar.gz
+          echo "Archive size:"
+          du -h /tmp/openclaw-source.tar.gz
+          mkdir -p /tmp/openclaw-source
+          tar -xzf /tmp/openclaw-source.tar.gz --strip-components=1 -C /tmp/openclaw-source
+          echo "Extracted source size:"
+          du -sh /tmp/openclaw-source
+
+      - name: Import source into this repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/preserved-workflow
+          cp .github/workflows/import-openclaw.yml /tmp/preserved-workflow/import-openclaw.yml
+          cp -a /tmp/openclaw-source/. .
+          mkdir -p .github/workflows
+          cp /tmp/preserved-workflow/import-openclaw.yml .github/workflows/import-openclaw.yml
+          printf '\nImported from https://github.com/openclaw/openclaw\nRelease: %s\n' "$OPENCLAW_TAG" > OPENCLAW_IMPORT_SOURCE.txt
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No source changes to commit."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "Import OpenClaw source $OPENCLAW_TAG"
+          git push origin HEAD:main
+
+      - name: Verify imported release marker
+        run: |
+          grep -F "Release: $OPENCLAW_TAG" OPENCLAW_IMPORT_SOURCE.txt
+          git status --short
