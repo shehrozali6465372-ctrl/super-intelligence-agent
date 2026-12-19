@@ -45,21 +45,47 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
+          # Rebase the work on the current destination branch, not the
+          # potentially stale commit that originally triggered this run.
+          git fetch origin main
+          git reset --hard origin/main
+
           mkdir -p /tmp/preserved-workflow
           cp .github/workflows/import-openclaw.yml /tmp/preserved-workflow/import-openclaw.yml
+
+          # Import the release snapshot while retaining this repository's
+          # own importer workflow.
           cp -a /tmp/openclaw-source/. .
           mkdir -p .github/workflows
           cp /tmp/preserved-workflow/import-openclaw.yml .github/workflows/import-openclaw.yml
           printf '\nImported from https://github.com/openclaw/openclaw\nRelease: %s\n' "$OPENCLAW_TAG" > OPENCLAW_IMPORT_SOURCE.txt
+
           git add -A
           if git diff --cached --quiet; then
             echo "No source changes to commit."
             exit 0
           fi
+
           git -c user.name="github-actions[bot]" \
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
               commit -m "Import OpenClaw source $OPENCLAW_TAG"
-          git push origin HEAD:main
+
+          # Handle a concurrent main-branch update without force-pushing.
+          pushed=false
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git rebase origin/main
+            if git push origin HEAD:main; then
+              pushed=true
+              break
+            fi
+            sleep "$attempt"
+          done
+          if [ "$pushed" != true ]; then
+            echo "Could not push after three fast-forward retries." >&2
+            exit 1
+          fi
 
       - name: Verify imported release marker
         run: |
