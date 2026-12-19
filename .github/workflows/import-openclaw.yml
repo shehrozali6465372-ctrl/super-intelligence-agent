@@ -54,11 +54,12 @@ jobs:
           mkdir -p /tmp/preserved-workflow
           cp .github/workflows/import-openclaw.yml /tmp/preserved-workflow/import-openclaw.yml
 
-          # Import the release snapshot while retaining this repository's
-          # own importer workflow.
-          cp -a /tmp/openclaw-source/. .
-          mkdir -p .github/workflows
-          cp /tmp/preserved-workflow/import-openclaw.yml .github/workflows/import-openclaw.yml
+          # Import the release snapshot but never import upstream GitHub
+          # Actions workflows: this GitHub App is not granted workflow-write
+          # permission, and destination workflows must remain repository-owned.
+          # rsync preserves existing destination workflows and imports the
+          # rest of OpenClaw's .github configuration.
+          rsync -a --exclude='/.github/workflows/***' /tmp/openclaw-source/ ./
           printf '\nImported from https://github.com/openclaw/openclaw\nRelease: %s\n' "$OPENCLAW_TAG" > OPENCLAW_IMPORT_SOURCE.txt
 
           git add -A
